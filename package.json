@@ -4,7 +4,9 @@
   "private": true,
   "description": "Connects Claude Code and Codex on your computer to Yoohoo.",
   "type": "module",
-  "bin": { "yoohoo": "dist/index.js" },
+  "bin": {
+    "yoohoo": "dist/index.js"
+  },
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit"
@@ -12,5 +14,11 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "~6.0.3"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
   }
 }
