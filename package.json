@@ -1,7 +1,6 @@
 {
-  "name": "yoohoo",
-  "version": "0.0.0",
-  "private": true,
+  "name": "yoohoo-cli",
+  "version": "0.1.0",
   "description": "Connects Claude Code and Codex on your computer to Yoohoo.",
   "type": "module",
   "bin": {
@@ -9,15 +8,32 @@
   },
   "scripts": {
     "build": "tsc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepack": "tsc"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "~6.0.3"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
+  "keywords": [
+    "yoohoo",
+    "claude-code",
+    "codex",
+    "notifications",
+    "permissions"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RakeshPotnuru/yoohoo.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   }

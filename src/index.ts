@@ -9,9 +9,9 @@ import { deleteToken, readConfig, saveToken, writeConfig } from './store.js';
 
 const usage = `Yoohoo connects Claude Code to your phone.
 
-  npx yoohoo connect claude --code <code> --server <url>
+  npx yoohoo-cli connect claude --code <code> --server <url>
       Pairs this computer. Yoohoo shows the full command: Sources, then Claude Code.
-  npx yoohoo disconnect claude
+  npx yoohoo-cli disconnect claude
       Removes the hook and forgets this computer's token.
 `;
 
