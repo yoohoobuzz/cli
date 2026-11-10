@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 import { askPhone, cancelRequest, sendEvent, waitForAnswer, type Answer } from './api.js';
 import { configDir } from './paths.js';
+import { ancestors, checkPresence, isPresent } from './presence.js';
 import { readConfig, readToken } from './store.js';
 
 /** How long the keyboard gets before the phone is asked. */
@@ -160,7 +161,8 @@ export async function stopHook(type: 'finished' | 'failed'): Promise<void> {
   const dir = pendingDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, `${event.id}.json`);
-  writeFileSync(file, JSON.stringify({ session, start, event }), { mode: 0o600 });
+  const chain = await ancestors(process.ppid).catch(() => [process.ppid]);
+  writeFileSync(file, JSON.stringify({ session, start, event, chain, finishedAt: Date.now() }), { mode: 0o600 });
   const entry = process.argv[1];
   if (!entry) return;
   spawn(process.execPath, [entry, 'hook', 'send-later', file], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
@@ -174,11 +176,14 @@ function isInteractive(): boolean {
   return !(process.env.CLAUDE_CODE_ENTRYPOINT ?? '').startsWith('sdk');
 }
 
-/** Runs apart from Claude Code: waits for the keyboard, then sends the alert unless a new prompt came in. */
+/**
+ * Runs apart from Claude Code: waits for the keyboard, then sends the alert unless the person is still there:
+ * a new prompt came in, or Claude's app is in front and someone used the keyboard or mouse since it finished.
+ */
 export async function sendLater(file: string): Promise<void> {
   if (!file.startsWith(pendingDir()) || !existsSync(file)) return;
   await sleep(KEYBOARD_FIRST_MS);
-  let pending: { session: string; start: number | null; event: Record<string, unknown> };
+  let pending: { session: string; start: number | null; event: Record<string, unknown>; chain?: number[]; finishedAt?: number };
   try {
     pending = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
@@ -188,6 +193,7 @@ export async function sendLater(file: string): Promise<void> {
   }
   // Someone sent another prompt in the meantime, so they were at the computer.
   if (readStart(pending.session) !== pending.start) return;
+  if (pending.chain && pending.finishedAt && isPresent(await checkPresence(pending.chain), Date.now() - pending.finishedAt)) return;
   const conn = connection();
   if (!conn) return;
   await sendEvent(conn.server, conn.token, pending.event).catch(() => {});
