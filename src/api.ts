@@ -1,6 +1,17 @@
 // Talks to the Yoohoo connector function. Every call fails soft: callers decide what a failure means.
 export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'expired';
 
+/** Tells the server this command can hand Claude answers to questions, plan approvals and saved rules. */
+export const CLIENT_VERSION = 2;
+
+export interface Answer {
+  status: ApprovalStatus;
+  /** "Always allow": save Claude Code's suggested rule along with allowing. */
+  remember?: boolean;
+  /** For a question: the chosen label for each question text. */
+  answers?: Record<string, string> | null;
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -30,10 +41,18 @@ export const pair = (server: string, code: string, machineName: string, platform
   );
 
 export const askPhone = (server: string, token: string, request: Record<string, unknown>) =>
-  call<{ id: string; expires_at: string }>(server, '/approval', { method: 'POST', token, body: JSON.stringify(request) }, 10_000);
+  call<{ id: string; expires_at: string }>(
+    server,
+    '/approval',
+    { method: 'POST', token, body: JSON.stringify({ ...request, client: CLIENT_VERSION }) },
+    10_000,
+  );
 
 export const waitForAnswer = (server: string, token: string, id: string, seconds: number) =>
-  call<{ status: ApprovalStatus }>(server, `/approval/${id}?wait=${seconds}`, { method: 'GET', token }, (seconds + 10) * 1000);
+  call<Answer>(server, `/approval/${id}?wait=${seconds}`, { method: 'GET', token }, (seconds + 10) * 1000);
 
 export const cancelRequest = (server: string, token: string, id: string) =>
   call<{ ok: true }>(server, `/approval/${id}/cancel`, { method: 'POST', token, body: '{}' }, 5_000);
+
+export const sendEvent = (server: string, token: string, event: Record<string, unknown>) =>
+  call<{ ok: true }>(server, '/event', { method: 'POST', token, body: JSON.stringify(event) }, 10_000);

@@ -1,12 +1,20 @@
-// Adds and removes Yoohoo's permission hook in Claude Code's settings, leaving everything else as it was.
+// Adds and removes Yoohoo's hooks in Claude Code's settings, leaving everything else as it was.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { claudeSettingsFile, installDir } from './paths.js';
 
-/** Longer than the phone is given to answer, so the hook ends itself before Claude Code cuts it off. */
-const HOOK_TIMEOUT_SECONDS = 200;
+/** Longer than the keyboard's turn plus the phone's 3 minutes, so the hook ends itself before Claude Code cuts it off. */
+const PERMISSION_TIMEOUT_SECONDS = 240;
+
+/** The hooks Yoohoo adds: the Claude Code event, the `yoohoo hook` word that handles it, and its timeout. */
+const ourHooks: { event: string; name: string; matcher?: string; timeout: number }[] = [
+  { event: 'PermissionRequest', name: 'permission', matcher: '*', timeout: PERMISSION_TIMEOUT_SECONDS },
+  { event: 'UserPromptSubmit', name: 'prompt', timeout: 10 },
+  { event: 'Stop', name: 'stop', timeout: 10 },
+  { event: 'StopFailure', name: 'stop-failure', timeout: 10 },
+];
 
 interface HookEntry {
   matcher?: string;
@@ -30,7 +38,7 @@ export function installProgram(): string {
   return join(to, 'index.js');
 }
 
-const hookCommand = (entry: string) => `${quote(process.execPath)} ${quote(entry)} hook permission`;
+const hookCommand = (entry: string, name: string) => `${quote(process.execPath)} ${quote(entry)} hook ${name}`;
 const isOurs = (entry: HookEntry) => entry.hooks?.some((h) => h.command?.includes(installDir())) ?? false;
 
 function readSettings(file: string): Settings {
@@ -51,27 +59,36 @@ function writeSettings(file: string, settings: Settings) {
   renameSync(tmp, file);
 }
 
-/** Registers the hook. Safe to run again: it replaces its own entry instead of adding another. */
-export function addPermissionHook(entry: string): string {
+/** Registers the hooks. Safe to run again: it replaces its own entries instead of adding more. */
+export function addHooks(entry: string): string {
   const file = claudeSettingsFile();
   const settings = readSettings(file);
   const hooks = (settings.hooks ??= {});
-  const others = (hooks.PermissionRequest ?? []).filter((e) => !isOurs(e));
-  hooks.PermissionRequest = [...others, { matcher: '*', hooks: [{ type: 'command', command: hookCommand(entry), timeout: HOOK_TIMEOUT_SECONDS }] }];
+  for (const h of ourHooks) {
+    const others = (hooks[h.event] ?? []).filter((e) => !isOurs(e));
+    const command = { type: 'command', command: hookCommand(entry, h.name), timeout: h.timeout };
+    hooks[h.event] = [...others, h.matcher ? { matcher: h.matcher, hooks: [command] } : { hooks: [command] }];
+  }
   writeSettings(file, settings);
   return file;
 }
 
-export function removePermissionHook(): boolean {
+/** Takes out every hook Yoohoo added, under any event, and leaves the rest. */
+export function removeHooks(): boolean {
   const file = claudeSettingsFile();
   if (!existsSync(file)) return false;
   const settings = readSettings(file);
-  const before = settings.hooks?.PermissionRequest ?? [];
-  const after = before.filter((e) => !isOurs(e));
-  if (after.length === before.length) return false;
-  if (after.length > 0) settings.hooks!.PermissionRequest = after;
-  else delete settings.hooks!.PermissionRequest;
-  if (settings.hooks && Object.keys(settings.hooks).length === 0) delete settings.hooks;
+  if (!settings.hooks) return false;
+  let removed = false;
+  for (const [event, entries] of Object.entries(settings.hooks)) {
+    const kept = entries.filter((e) => !isOurs(e));
+    if (kept.length === entries.length) continue;
+    removed = true;
+    if (kept.length > 0) settings.hooks[event] = kept;
+    else delete settings.hooks[event];
+  }
+  if (!removed) return false;
+  if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
   writeSettings(file, settings);
   return true;
 }
