@@ -77,6 +77,25 @@ async function windows(claudePid: number): Promise<Presence> {
   return m ? { idleMs: Number(m[1]), claudeInFront: m[2] === 'True' } : { idleMs: null, claudeInFront: null };
 }
 
+/** The command lines of a process and its parents, nearest first. Mac and Linux only; empty elsewhere or on failure. */
+export async function ancestorCommands(pid: number, depth = 6): Promise<string[]> {
+  if (process.platform === 'win32') return [];
+  const out = await run('ps', ['-A', '-o', 'pid=,ppid=,args=']);
+  if (!out) return [];
+  const rows = new Map<number, { ppid: number; args: string }>();
+  for (const line of out.split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/);
+    if (m) rows.set(Number(m[1]), { ppid: Number(m[2]), args: m[3] });
+  }
+  const commands: string[] = [];
+  for (let p: number | undefined = pid; p && p > 1 && commands.length < depth; p = rows.get(p)?.ppid) {
+    const row = rows.get(p);
+    if (!row) break;
+    commands.push(row.args);
+  }
+  return commands;
+}
+
 export async function checkPresence(chain: number[]): Promise<Presence> {
   try {
     if (process.platform === 'darwin') return await mac(chain);

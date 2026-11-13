@@ -1,15 +1,17 @@
-// The hooks Claude Code runs. Each one asks the phone only when nobody is at the keyboard: it waits first,
-// and if the person answers or types at the computer in that time, Claude Code stops it and nothing is sent.
-// Whenever it can't get an answer (no network, phone silent, computer disconnected) it prints nothing,
-// so Claude Code asks at the keyboard as usual. It never allows anything on its own.
+// The hooks Claude Code and Codex run. Each one asks the phone only when nobody is at the keyboard.
+// Claude Code shows its own prompt while a hook runs, so its hook waits first, and Claude Code stops it if the
+// person answers at the computer. Codex shows its prompt only after the hook ends, so its hook asks the phone only
+// when the computer has been left alone, and hands the question back the moment someone touches it.
+// Whenever a hook can't get an answer (no network, phone silent, computer disconnected) it prints nothing,
+// so the agent asks at the keyboard as usual. It never allows anything on its own.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { askPhone, cancelRequest, sendEvent, waitForAnswer, type Answer } from './api.js';
-import { configDir } from './paths.js';
-import { ancestors, checkPresence, isPresent } from './presence.js';
+import { configDir, type Agent } from './paths.js';
+import { ancestorCommands, ancestors, checkPresence, isPresent, type Presence } from './presence.js';
 import { readConfig, readToken } from './store.js';
 
 /** How long the keyboard gets before the phone is asked. */
@@ -32,9 +34,9 @@ async function readInput(): Promise<Record<string, unknown> | null> {
   }
 }
 
-function connection() {
-  const config = readConfig();
-  const token = config ? readToken(config.store) : null;
+function connection(agent: Agent = 'claude') {
+  const config = readConfig(agent);
+  const token = config ? readToken(config.store, agent) : null;
   return config && token ? { server: config.server, token } : null;
 }
 
@@ -105,6 +107,99 @@ export async function permissionHook(): Promise<void> {
   }
 }
 
+// ---------- Codex ----------
+
+/** How long without keyboard or mouse before the computer counts as left alone. */
+export const AWAY_AFTER_MS = 30_000;
+/** How often the Codex hook checks whether someone came back while the phone is asked. */
+const RECHECK_MS = 3000;
+
+/** Nobody has touched the computer for a while. Unknown (Linux, a failed check) is not away: the keyboard keeps the question. */
+export const isAway = (p: Presence) => p.idleMs !== null && p.idleMs >= AWAY_AFTER_MS;
+
+/** Someone used the keyboard or mouse in the last `sinceMs`. */
+export const cameBack = (p: Presence, sinceMs: number) => p.idleMs !== null && p.idleMs < sinceMs;
+
+/**
+ * Codex's permission request. Codex can't show its own prompt until this hook ends, so waiting for the keyboard first
+ * would leave someone at the computer looking at a spinner. Instead it asks the phone straight away, but only when the
+ * computer has been left alone, and gives up the moment someone is back, so Codex asks them there.
+ * Codex has no "don't ask again" for hooks, so the phone only offers Allow and Deny.
+ */
+export async function codexPermissionHook(): Promise<void> {
+  const conn = connection('codex');
+  if (!conn) return;
+  const input = await readInput();
+  if (!input || input.hook_event_name !== 'PermissionRequest') return;
+  if (!isAway(await checkPresence([process.ppid]))) return;
+
+  let requestId: string | null = null;
+  let done = false;
+  let watch: ReturnType<typeof setInterval> | undefined;
+  const handBack = async () => {
+    if (done) return;
+    done = true;
+    clearInterval(watch);
+    if (requestId) await cancelRequest(conn.server, conn.token, requestId).catch(() => {});
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void handBack());
+  process.on('SIGINT', () => void handBack());
+
+  try {
+    const asked = await askPhone(conn.server, conn.token, {
+      tool_name: input.tool_name,
+      tool_input: input.tool_input,
+      cwd: input.cwd,
+      session_id: input.session_id,
+    });
+    requestId = asked.id;
+    const askedAt = Date.now();
+    watch = setInterval(() => {
+      void checkPresence([process.ppid]).then((p) => {
+        if (cameBack(p, Date.now() - askedAt)) void handBack();
+      });
+    }, RECHECK_MS);
+    const deadline = new Date(asked.expires_at).getTime();
+
+    while (!done && Date.now() < deadline) {
+      const answer = await waitForAnswer(conn.server, conn.token, asked.id, 25);
+      if (done) return;
+      if (answer.status === 'pending') continue;
+      done = true;
+      clearInterval(watch);
+      if (answer.status === 'allowed') return decide({ behavior: 'allow' });
+      if (answer.status === 'denied') return decide({ behavior: 'deny', message: 'Denied from your phone in Yoohoo.' });
+      return;
+    }
+    if (!done) await handBack();
+  } catch {
+    // Offline or disconnected: fall back to Codex's own prompt.
+    await handBack();
+  }
+}
+
+const valueOptions = new Set(['-c', '--config', '-C', '--cd', '-m', '--model', '-p', '--profile', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--remote', '--local-provider']);
+
+/**
+ * Whether Codex was started by a script (`codex exec`, `codex review`), from the command lines of the hook's parents.
+ * Codex sets no variable for this, and scripted runs never ask for approval, so only finished alerts need it.
+ */
+export function isCodexScript(commands: string[]): boolean {
+  for (const command of commands) {
+    const words = command.trim().split(/\s+/);
+    const at = words.findIndex((w) => /(^|[\\/])codex(\.js|\.exe)?$/.test(w));
+    if (at < 0) continue;
+    for (let i = at + 1; i < words.length; i++) {
+      const w = words[i];
+      if (valueOptions.has(w)) i++;
+      else if (!w.startsWith('-')) return w === 'exec' || w === 'e' || w === 'review';
+    }
+    return false;
+  }
+  return false;
+}
+
 // ---------- Finished and stopped ----------
 
 const turnsDir = () => join(configDir(), 'turns');
@@ -121,11 +216,11 @@ function readStart(session: string): number | null {
 }
 
 /** Notes when each prompt was sent, so a finished task knows how long it took and a new prompt cancels its alert. */
-export async function promptHook(): Promise<void> {
+export async function promptHook(agent: Agent = 'claude'): Promise<void> {
   const input = await readInput();
   const session = safeName(input?.session_id);
   // Runs before every prompt, so it skips the keychain: being paired is enough.
-  if (!session || !readConfig()) return;
+  if (!session || !readConfig(agent)) return;
   const dir = turnsDir();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(dir, session), String(Date.now()));
@@ -144,10 +239,10 @@ export async function promptHook(): Promise<void> {
  * Claude finished (`Stop`) or stopped on an error (`StopFailure`). The hook must return at once, so it hands the
  * waiting to a separate process and exits. Scripted runs (`claude -p`) have nobody to tell, so they send nothing.
  */
-export async function stopHook(type: 'finished' | 'failed'): Promise<void> {
+export async function stopHook(type: 'finished' | 'failed', agent: Agent = 'claude'): Promise<void> {
   const input = await readInput();
   const session = safeName(input?.session_id);
-  if (!input || !session || !readConfig() || !isInteractive()) return;
+  if (!input || !session || !readConfig(agent) || !(await isInteractive(agent))) return;
   const start = readStart(session);
   const message = typeof input.last_assistant_message === 'string' ? input.last_assistant_message.slice(0, 2000) : '';
   const event = {
@@ -162,17 +257,19 @@ export async function stopHook(type: 'finished' | 'failed'): Promise<void> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = join(dir, `${event.id}.json`);
   const chain = await ancestors(process.ppid).catch(() => [process.ppid]);
-  writeFileSync(file, JSON.stringify({ session, start, event, chain, finishedAt: Date.now() }), { mode: 0o600 });
+  writeFileSync(file, JSON.stringify({ agent, session, start, event, chain, finishedAt: Date.now() }), { mode: 0o600 });
   const entry = process.argv[1];
   if (!entry) return;
   spawn(process.execPath, [entry, 'hook', 'send-later', file], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
 /**
- * Claude Code tells hooks how it was started. Print mode (`claude -p`) and the SDKs report `sdk-…`: a script,
- * not a person waiting. The terminal (`cli`) and the desktop app (`claude-desktop`) have someone to tell.
+ * Whether a person started this run. Claude Code tells hooks how it was started: print mode (`claude -p`) and the
+ * SDKs report `sdk-…`, while the terminal (`cli`) and the desktop app (`claude-desktop`) have someone to tell.
+ * Codex says nothing, so its parents' command lines are read instead.
  */
-function isInteractive(): boolean {
+async function isInteractive(agent: Agent): Promise<boolean> {
+  if (agent === 'codex') return !isCodexScript(await ancestorCommands(process.ppid).catch(() => []));
   return !(process.env.CLAUDE_CODE_ENTRYPOINT ?? '').startsWith('sdk');
 }
 
@@ -183,7 +280,7 @@ function isInteractive(): boolean {
 export async function sendLater(file: string): Promise<void> {
   if (!file.startsWith(pendingDir()) || !existsSync(file)) return;
   await sleep(KEYBOARD_FIRST_MS);
-  let pending: { session: string; start: number | null; event: Record<string, unknown>; chain?: number[]; finishedAt?: number };
+  let pending: { agent?: Agent; session: string; start: number | null; event: Record<string, unknown>; chain?: number[]; finishedAt?: number };
   try {
     pending = JSON.parse(readFileSync(file, 'utf8'));
   } catch {
@@ -194,7 +291,7 @@ export async function sendLater(file: string): Promise<void> {
   // Someone sent another prompt in the meantime, so they were at the computer.
   if (readStart(pending.session) !== pending.start) return;
   if (pending.chain && pending.finishedAt && isPresent(await checkPresence(pending.chain), Date.now() - pending.finishedAt)) return;
-  const conn = connection();
+  const conn = connection(pending.agent === 'codex' ? 'codex' : 'claude');
   if (!conn) return;
   await sendEvent(conn.server, conn.token, pending.event).catch(() => {});
 }
