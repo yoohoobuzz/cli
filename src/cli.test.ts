@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { addCodexHooks, removeCodexHooks } from './codex.js';
-import { cameBack, isAway, isCodexScript } from './hook.js';
+import { cameBack, codexQuestionReason, codexQuestions, isAway, isCodexScript } from './hook.js';
 import { installDir } from './paths.js';
 
 // Never touch the real config folders.
@@ -28,6 +28,9 @@ test('Codex hooks go into hooks.json beside the person’s own, and come out aga
   const after = JSON.parse(readFileSync(file, 'utf8'));
   assert.deepEqual(Object.keys(after.hooks).sort(), ['PermissionRequest', 'PreToolUse', 'Stop', 'UserPromptSubmit']);
   assert.equal(after.hooks.Stop.length, 2);
+  assert.equal(after.hooks.PreToolUse.length, 2);
+  assert.equal(after.hooks.PreToolUse[1].matcher, '^request_user_input(_async)?$');
+  assert.match(after.hooks.PreToolUse[1].hooks[0].command, /index\.js" hook codex-question$/);
   assert.equal(after.hooks.PermissionRequest.length, 1);
   assert.equal(after.hooks.PermissionRequest[0].matcher, '*');
   assert.match(after.hooks.PermissionRequest[0].hooks[0].command, /index\.js" hook codex-permission$/);
@@ -58,4 +61,17 @@ test('the phone is asked only when the computer has been left alone', () => {
   assert.equal(cameBack({ idleMs: 1_000, claudeInFront: true }, 9_000), true);
   assert.equal(cameBack({ idleMs: 40_000, claudeInFront: true }, 9_000), false);
   assert.equal(cameBack({ idleMs: null, claudeInFront: null }, 9_000), false);
+});
+
+test('Codex questions of both shapes become the phone’s question format', () => {
+  const sync = { questions: [{ header: 'Color', id: 'color', question: 'Color?', options: [{ label: 'red', description: 'Choose red.' }, { label: 'blue', description: '' }] }] };
+  assert.deepEqual(codexQuestions(sync), [
+    { question: 'Color?', header: 'Color', multiSelect: false, options: [{ label: 'red', description: 'Choose red.' }, { label: 'blue', description: '' }] },
+  ]);
+  const async = { questions: [{ title: 'Color?', options: ['red', 'blue'] }] };
+  assert.deepEqual(codexQuestions(async)?.[0].options, [{ label: 'red', description: '' }, { label: 'blue', description: '' }]);
+  assert.equal(codexQuestions({ questions: [] }), null);
+  assert.equal(codexQuestions({ questions: [{ question: 'No options' }] }), null);
+  assert.equal(codexQuestions(null), null);
+  assert.match(codexQuestionReason({ 'Color?': 'blue' }), /Color\? = blue/);
 });

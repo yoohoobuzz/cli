@@ -8,6 +8,7 @@ const PERMISSION_TIMEOUT_SECONDS = 240;
 
 export const codexHooks: OurHook[] = [
   { event: 'PermissionRequest', name: 'codex-permission', matcher: '*', timeout: PERMISSION_TIMEOUT_SECONDS },
+  { event: 'PreToolUse', name: 'codex-question', matcher: '^request_user_input(_async)?$', timeout: PERMISSION_TIMEOUT_SECONDS },
   { event: 'UserPromptSubmit', name: 'codex-prompt', timeout: 10 },
   { event: 'Stop', name: 'codex-stop', timeout: 10 },
 ];

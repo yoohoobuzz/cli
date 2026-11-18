@@ -121,16 +121,18 @@ export const isAway = (p: Presence) => p.idleMs !== null && p.idleMs >= AWAY_AFT
 export const cameBack = (p: Presence, sinceMs: number) => p.idleMs !== null && p.idleMs < sinceMs;
 
 /**
- * Codex's permission request. Codex can't show its own prompt until this hook ends, so waiting for the keyboard first
- * would leave someone at the computer looking at a spinner. Instead it asks the phone straight away, but only when the
- * computer has been left alone, and gives up the moment someone is back, so Codex asks them there.
- * Codex has no "don't ask again" for hooks, so the phone only offers Allow and Deny.
+ * Asks the phone for Codex and hands the question back to Codex's own prompt if anyone returns. Codex can't show its
+ * prompt until the hook ends, so waiting for the keyboard first would leave someone at the computer looking at a
+ * spinner. Instead it asks the phone straight away, but only when the computer has been left alone.
+ * `respond` turns the phone's answer into what Codex needs, or prints nothing to leave the question at the keyboard.
  */
-export async function codexPermissionHook(): Promise<void> {
+async function codexAsk(event: string, request: (input: Record<string, unknown>) => Record<string, unknown> | null, respond: (answer: Answer) => void): Promise<void> {
   const conn = connection('codex');
   if (!conn) return;
   const input = await readInput();
-  if (!input || input.hook_event_name !== 'PermissionRequest') return;
+  if (!input || input.hook_event_name !== event) return;
+  const body = request(input);
+  if (!body) return;
   if (!isAway(await checkPresence([process.ppid]))) return;
 
   let requestId: string | null = null;
@@ -147,12 +149,7 @@ export async function codexPermissionHook(): Promise<void> {
   process.on('SIGINT', () => void handBack());
 
   try {
-    const asked = await askPhone(conn.server, conn.token, {
-      tool_name: input.tool_name,
-      tool_input: input.tool_input,
-      cwd: input.cwd,
-      session_id: input.session_id,
-    });
+    const asked = await askPhone(conn.server, conn.token, { ...body, cwd: input.cwd, session_id: input.session_id });
     requestId = asked.id;
     const askedAt = Date.now();
     watch = setInterval(() => {
@@ -168,9 +165,7 @@ export async function codexPermissionHook(): Promise<void> {
       if (answer.status === 'pending') continue;
       done = true;
       clearInterval(watch);
-      if (answer.status === 'allowed') return decide({ behavior: 'allow' });
-      if (answer.status === 'denied') return decide({ behavior: 'deny', message: 'Denied from your phone in Yoohoo.' });
-      return;
+      return respond(answer);
     }
     if (!done) await handBack();
   } catch {
@@ -178,6 +173,71 @@ export async function codexPermissionHook(): Promise<void> {
     await handBack();
   }
 }
+
+/**
+ * Codex's permission request. Codex has no "don't ask again" for hooks, so the phone only offers Allow and Deny.
+ */
+export const codexPermissionHook = () =>
+  codexAsk(
+    'PermissionRequest',
+    (input) => ({ tool_name: input.tool_name, tool_input: input.tool_input }),
+    (answer) => {
+      if (answer.status === 'allowed') decide({ behavior: 'allow' });
+      else if (answer.status === 'denied') decide({ behavior: 'deny', message: 'Denied from your phone in Yoohoo.' });
+    },
+  );
+
+// ---------- Codex questions ----------
+
+/**
+ * Codex's multiple-choice questions (`request_user_input`, and its async twin) in the shape the phone already
+ * shows for Claude's. The sync tool sends `{ header, question, options: [{ label, description }] }`, the async one
+ * `{ title, options: [label] }`. Null when there is nothing the phone could show.
+ */
+export function codexQuestions(toolInput: unknown): { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }[] | null {
+  const list = (toolInput as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const out = [];
+  for (const item of list) {
+    const q = (item ?? {}) as Record<string, unknown>;
+    const question = typeof q.question === 'string' ? q.question : typeof q.title === 'string' ? q.title : '';
+    if (!question || !Array.isArray(q.options)) return null;
+    const options = q.options.flatMap((o) => {
+      if (typeof o === 'string') return o ? [{ label: o, description: '' }] : [];
+      const obj = (o ?? {}) as Record<string, unknown>;
+      return typeof obj.label === 'string' && obj.label ? [{ label: obj.label, description: typeof obj.description === 'string' ? obj.description : '' }] : [];
+    });
+    if (options.length === 0) return null;
+    out.push({ question, header: typeof q.header === 'string' ? q.header : '', multiSelect: false, options });
+  }
+  return out;
+}
+
+/** The block message Codex's model reads in place of the person's answer. */
+export function codexQuestionReason(answers: Record<string, string>): string {
+  const lines = Object.entries(answers).map(([question, answer]) => `${question} = ${answer}`);
+  return `The user already answered this from their phone in Yoohoo. Answers: ${lines.join('; ')}. Do not ask again; continue with these answers.`;
+}
+
+/**
+ * Codex's questions. A hook can't fill in the answers, so it blocks the question and gives the model the phone's
+ * answers as the reason. Skipped or unanswered, it prints nothing and Codex asks at the keyboard.
+ */
+export const codexQuestionHook = () =>
+  codexAsk(
+    'PreToolUse',
+    (input) => {
+      if (input.tool_name !== 'request_user_input' && input.tool_name !== 'request_user_input_async') return null;
+      const questions = codexQuestions(input.tool_input);
+      return questions ? { tool_name: 'AskUserQuestion', tool_input: { questions } } : null;
+    },
+    (answer) => {
+      if (answer.status !== 'allowed' || !answer.answers || typeof answer.answers !== 'object' || Object.keys(answer.answers).length === 0) return;
+      process.stdout.write(
+        `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: codexQuestionReason(answer.answers) } })}\n`,
+      );
+    },
+  );
 
 const valueOptions = new Set(['-c', '--config', '-C', '--cd', '-m', '--model', '-p', '--profile', '-s', '--sandbox', '-a', '--ask-for-approval', '-i', '--image', '--enable', '--disable', '--remote', '--local-provider']);
 

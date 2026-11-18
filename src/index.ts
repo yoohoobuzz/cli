@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import { pair } from './api.js';
 import { addHooks, removeHooks } from './claude.js';
 import { addCodexHooks, removeCodexHooks } from './codex.js';
-import { codexPermissionHook, permissionHook, promptHook, sendLater, stopHook } from './hook.js';
+import { codexPermissionHook, codexQuestionHook, permissionHook, promptHook, sendLater, stopHook } from './hook.js';
 import { installProgram } from './hooks-file.js';
 import { claudeSettingsFile, codexHooksFile, type Agent } from './paths.js';
 import { deleteToken, readConfig, readToken, saveToken, writeConfig } from './store.js';
@@ -36,13 +36,13 @@ function explain(agent: Agent, settingsFile: string) {
     console.log('If your phone doesn’t answer in 3 minutes, Claude Code keeps waiting for you here. Nothing is ever allowed on its own.');
     return;
   }
-  console.log('When you step away, Codex asks your phone for permission. You also hear when it finishes.');
+  console.log('When you step away, Codex asks your phone for permissions and questions. You also hear when it finishes.');
   console.log(`While you're at the computer, nothing changes: Codex asks you here as usual. Added hooks to ${settingsFile}.`);
   console.log('If your phone doesn’t answer in 3 minutes, Codex asks you here. Nothing is ever allowed on its own.');
-  if (process.platform === 'linux') console.log('On Linux, Yoohoo can’t tell when you step away, so permission requests stay here. Finished tasks still reach your phone.');
+  if (process.platform === 'linux') console.log('On Linux, Yoohoo can’t tell when you step away, so permissions and questions stay here. Finished tasks still reach your phone.');
   console.log('');
   console.log('One more step: Codex runs new hooks only after you trust them. Open Codex and type /hooks,');
-  console.log('or in the Codex app open Settings, then Hooks, and trust Yoohoo’s three hooks.');
+  console.log('or in the Codex app open Settings, then Hooks, and trust Yoohoo’s four hooks.');
 }
 
 async function connect(agent: Agent, args: string[]): Promise<number> {
@@ -103,6 +103,7 @@ if (command === 'hook') {
     else if (target === 'stop') await stopHook('finished');
     else if (target === 'stop-failure') await stopHook('failed');
     else if (target === 'codex-permission') await codexPermissionHook();
+    else if (target === 'codex-question') await codexQuestionHook();
     else if (target === 'codex-prompt') await promptHook('codex');
     else if (target === 'codex-stop') await stopHook('finished', 'codex');
     else if (target === 'send-later' && rest[0]) await sendLater(rest[0]);
