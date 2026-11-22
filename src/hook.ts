@@ -1,6 +1,6 @@
 // The hooks Claude Code and Codex run. Each one asks the phone only when nobody is at the keyboard.
-// Claude Code shows its own prompt while a hook runs, so its hook waits first, and Claude Code stops it if the
-// person answers at the computer. Codex shows its prompt only after the hook ends, so its hook asks the phone only
+// Claude Code shows its own prompt while a hook runs, so its hook waits first (30 seconds, and for as long as Claude
+// is in front and the keyboard or mouse is in use), and Claude Code stops it if the person answers at the computer. Codex shows its prompt only after the hook ends, so its hook asks the phone only
 // when the computer has been left alone, and hands the question back the moment someone touches it.
 // Whenever a hook can't get an answer (no network, phone silent, computer disconnected) it prints nothing,
 // so the agent asks at the keyboard as usual. It never allows anything on its own.
@@ -62,11 +62,20 @@ export function allowDecision(input: Record<string, unknown>, answer: Answer): R
 const denyMessage = (toolName: unknown) =>
   toolName === 'ExitPlanMode' ? 'Not approved from your phone in Yoohoo. Ask what should change.' : 'Denied from your phone in Yoohoo.';
 
+/**
+ * Still at Claude: its app is in front and the keyboard or mouse was used in the last 30 seconds, so a slow answer
+ * (reading a long question) stays at the keyboard. Unknown (Linux, a failed check) is not "still there": the phone
+ * is asked after 30 seconds as before.
+ */
+export const stillAtClaude = (p: Presence) => isPresent(p, AWAY_AFTER_MS);
+
 export async function permissionHook(): Promise<void> {
   const conn = connection();
   if (!conn) return;
   const input = await readInput();
   if (!input || input.hook_event_name !== 'PermissionRequest') return;
+  // Taken now, while the shell between this hook and Claude Code is still there, to find the app it runs in.
+  const chain = await ancestors(process.ppid).catch(() => [process.ppid]);
 
   let requestId: string | null = null;
   const giveUp = () => {
@@ -78,6 +87,8 @@ export async function permissionHook(): Promise<void> {
   process.on('SIGINT', giveUp);
 
   await sleep(KEYBOARD_FIRST_MS);
+  // Someone still at Claude is taking their time: keep the question at the keyboard until they step away.
+  while (stillAtClaude(await checkPresence(chain))) await sleep(RECHECK_MS);
 
   try {
     const asked = await askPhone(conn.server, conn.token, {

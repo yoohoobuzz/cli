@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { addCodexHooks, removeCodexHooks } from './codex.js';
-import { cameBack, codexQuestionReason, codexQuestions, isAway, isCodexScript } from './hook.js';
+import { cameBack, codexQuestionReason, codexQuestions, isAway, isCodexScript, stillAtClaude } from './hook.js';
 import { installDir } from './paths.js';
 
 // Never touch the real config folders.
@@ -74,4 +74,14 @@ test('Codex questions of both shapes become the phone’s question format', () =
   assert.equal(codexQuestions({ questions: [{ question: 'No options' }] }), null);
   assert.equal(codexQuestions(null), null);
   assert.match(codexQuestionReason({ 'Color?': 'blue' }), /Color\? = blue/);
+});
+
+test('Claude keeps a question at the keyboard while someone is at Claude, and asks the phone once they step away', () => {
+  assert.equal(stillAtClaude({ idleMs: 4000, claudeInFront: true }), true);
+  // Gone quiet for 30 seconds, or working in another app: the phone is asked.
+  assert.equal(stillAtClaude({ idleMs: 31_000, claudeInFront: true }), false);
+  assert.equal(stillAtClaude({ idleMs: 1000, claudeInFront: false }), false);
+  // Can't tell (Linux, a failed check): asked after 30 seconds as before.
+  assert.equal(stillAtClaude({ idleMs: null, claudeInFront: null }), false);
+  assert.equal(stillAtClaude({ idleMs: 1000, claudeInFront: null }), false);
 });
