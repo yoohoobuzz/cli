@@ -1,4 +1,6 @@
 // Talks to the Yoohoo connector function. Every call fails soft: callers decide what a failure means.
+import { CLI_VERSION } from './version.js';
+
 export type ApprovalStatus = 'pending' | 'allowed' | 'denied' | 'expired';
 
 /** Tells the server this command can hand Claude answers to questions, plan approvals and saved rules. */
@@ -24,7 +26,7 @@ export class ApiError extends Error {
 async function call<T>(server: string, path: string, init: RequestInit & { token?: string }, timeoutMs: number): Promise<T> {
   const res = await fetch(`${server.replace(/\/$/, '')}${path}`, {
     ...init,
-    headers: { 'content-type': 'application/json', ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
+    headers: { 'content-type': 'application/json', 'x-yoohoo-cli': CLI_VERSION, ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
     signal: AbortSignal.timeout(timeoutMs),
   });
   const body = (await res.json().catch(() => ({}))) as { error?: string };

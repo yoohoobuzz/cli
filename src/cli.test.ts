@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { addCodexHooks, removeCodexHooks } from './codex.js';
 import { cameBack, codexQuestionReason, codexQuestions, isAway, isCodexScript, stillAtClaude } from './hook.js';
 import { installDir } from './paths.js';
+import { CLI_VERSION } from './version.js';
 
 // Never touch the real config folders.
 const home = mkdtempSync(join(tmpdir(), 'yoohoo-test-'));
@@ -84,4 +85,9 @@ test('Claude keeps a question at the keyboard while someone is at Claude, and as
   // Can't tell (Linux, a failed check): asked after 30 seconds as before.
   assert.equal(stillAtClaude({ idleMs: null, claudeInFront: null }), false);
   assert.equal(stillAtClaude({ idleMs: 1000, claudeInFront: null }), false);
+});
+
+test('the version sent to the server is the package version', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  assert.equal(CLI_VERSION, pkg.version);
 });
