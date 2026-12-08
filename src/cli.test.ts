@@ -55,8 +55,12 @@ test('a scripted Codex run is told apart from a person', () => {
 });
 
 test('the phone is asked only when the computer has been left alone', () => {
-  assert.equal(isAway({ idleMs: 45_000, claudeInFront: true }), true);
+  assert.equal(isAway({ idleMs: 45_000, claudeInFront: false }), true);
+  assert.equal(isAway({ idleMs: 45_000, claudeInFront: null }), true);
   assert.equal(isAway({ idleMs: 2_000, claudeInFront: false }), false);
+  // Codex's app in front: reading for a minute isn't leaving; 2 minutes of silence is.
+  assert.equal(isAway({ idleMs: 45_000, claudeInFront: true }), false);
+  assert.equal(isAway({ idleMs: 121_000, claudeInFront: true }), true);
   // Unknown keeps the question at the keyboard, since Codex can't show its prompt while the hook waits.
   assert.equal(isAway({ idleMs: null, claudeInFront: null }), false);
   assert.equal(cameBack({ idleMs: 1_000, claudeInFront: true }, 9_000), true);
@@ -79,8 +83,10 @@ test('Codex questions of both shapes become the phone’s question format', () =
 
 test('Claude keeps a question at the keyboard while someone is at Claude, and asks the phone once they step away', () => {
   assert.equal(stillAtClaude({ idleMs: 4000, claudeInFront: true }), true);
-  // Gone quiet for 30 seconds, or working in another app: the phone is asked.
-  assert.equal(stillAtClaude({ idleMs: 31_000, claudeInFront: true }), false);
+  // Reading a long plan without touching anything still counts as being there.
+  assert.equal(stillAtClaude({ idleMs: 90_000, claudeInFront: true }), true);
+  // Gone quiet for 2 minutes, or working in another app: the phone is asked.
+  assert.equal(stillAtClaude({ idleMs: 121_000, claudeInFront: true }), false);
   assert.equal(stillAtClaude({ idleMs: 1000, claudeInFront: false }), false);
   // Can't tell (Linux, a failed check): asked after 30 seconds as before.
   assert.equal(stillAtClaude({ idleMs: null, claudeInFront: null }), false);

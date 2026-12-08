@@ -63,11 +63,11 @@ const denyMessage = (toolName: unknown) =>
   toolName === 'ExitPlanMode' ? 'Not approved from your phone in Yoohoo. Ask what should change.' : 'Denied from your phone in Yoohoo.';
 
 /**
- * Still at Claude: its app is in front and the keyboard or mouse was used in the last 30 seconds, so a slow answer
- * (reading a long question) stays at the keyboard. Unknown (Linux, a failed check) is not "still there": the phone
- * is asked after 30 seconds as before.
+ * Still at the agent: its app is in front and the keyboard or mouse was used in the last 2 minutes, so a slow answer
+ * (reading a long plan or question) stays at the keyboard. Unknown (Linux, a failed check) is not "still there": the
+ * phone is asked after 30 seconds as before.
  */
-export const stillAtClaude = (p: Presence) => isPresent(p, AWAY_AFTER_MS);
+export const stillAtClaude = (p: Presence) => isPresent(p, AT_APP_IDLE_MS);
 
 export async function permissionHook(): Promise<void> {
   const conn = connection();
@@ -120,13 +120,18 @@ export async function permissionHook(): Promise<void> {
 
 // ---------- Codex ----------
 
-/** How long without keyboard or mouse before the computer counts as left alone. */
+/** How long without keyboard or mouse before the computer counts as left alone, when the agent's app isn't in front. */
 export const AWAY_AFTER_MS = 30_000;
+/** The same, while the agent's app is in front: reading a plan or a long question takes longer than 30 seconds. */
+export const AT_APP_IDLE_MS = 120_000;
 /** How often the Codex hook checks whether someone came back while the phone is asked. */
 const RECHECK_MS = 3000;
 
-/** Nobody has touched the computer for a while. Unknown (Linux, a failed check) is not away: the keyboard keeps the question. */
-export const isAway = (p: Presence) => p.idleMs !== null && p.idleMs >= AWAY_AFTER_MS;
+/**
+ * Nobody has touched the computer for a while: 30 seconds, or 2 minutes while the agent's app is in front.
+ * Unknown (Linux, a failed check) is not away: the keyboard keeps the question.
+ */
+export const isAway = (p: Presence) => p.idleMs !== null && p.idleMs >= (p.claudeInFront === true ? AT_APP_IDLE_MS : AWAY_AFTER_MS);
 
 /** Someone used the keyboard or mouse in the last `sinceMs`. */
 export const cameBack = (p: Presence, sinceMs: number) => p.idleMs !== null && p.idleMs < sinceMs;
@@ -144,7 +149,9 @@ async function codexAsk(event: string, request: (input: Record<string, unknown>)
   if (!input || input.hook_event_name !== event) return;
   const body = request(input);
   if (!body) return;
-  if (!isAway(await checkPresence([process.ppid]))) return;
+  // Taken now, while the shell between this hook and Codex is still there, to find the app it runs in.
+  const chain = await ancestors(process.ppid).catch(() => [process.ppid]);
+  if (!isAway(await checkPresence(chain))) return;
 
   let requestId: string | null = null;
   let done = false;
@@ -164,7 +171,7 @@ async function codexAsk(event: string, request: (input: Record<string, unknown>)
     requestId = asked.id;
     const askedAt = Date.now();
     watch = setInterval(() => {
-      void checkPresence([process.ppid]).then((p) => {
+      void checkPresence(chain).then((p) => {
         if (cameBack(p, Date.now() - askedAt)) void handBack();
       });
     }, RECHECK_MS);
