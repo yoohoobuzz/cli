@@ -2,6 +2,16 @@
   "name": "yoohoo-cli",
   "version": "0.4.3",
   "description": "Connects Claude Code and Codex on your computer to Yoohoo.",
+  "license": "MIT",
+  "author": "Rakesh Potnuru",
+  "homepage": "https://yoohoo.buzz/docs/sources/claude-code",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yoohoobuzz/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yoohoobuzz/cli/issues"
+  },
   "type": "module",
   "bin": {
     "yoohoo": "dist/index.js"
@@ -19,20 +29,22 @@
   "files": [
     "dist",
     "!dist/*.test.js",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "keywords": [
     "yoohoo",
     "claude-code",
     "codex",
     "notifications",
-    "permissions"
+    "permissions",
+    "claude-code-hooks",
+    "codex-hooks",
+    "push-notifications",
+    "phone",
+    "approve",
+    "remote-approval"
   ],
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/RakeshPotnuru/yoohoo.git",
-    "directory": "packages/cli"
-  },
   "publishConfig": {
     "access": "public"
   },
