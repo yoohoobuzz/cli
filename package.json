@@ -1,6 +1,6 @@
 {
   "name": "yoohoo-cli",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Connects Claude Code and Codex on your computer to Yoohoo.",
   "license": "MIT",
   "author": "Rakesh Potnuru",
