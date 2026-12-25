@@ -56,5 +56,8 @@ export const waitForAnswer = (server: string, token: string, id: string, seconds
 export const cancelRequest = (server: string, token: string, id: string) =>
   call<{ ok: true }>(server, `/approval/${id}/cancel`, { method: 'POST', token, body: '{}' }, 5_000);
 
+export const sendResets = (server: string, token: string, resets: Record<string, unknown>) =>
+  call<{ ok: true }>(server, '/resets', { method: 'POST', token, body: JSON.stringify(resets) }, 10_000);
+
 export const sendEvent = (server: string, token: string, event: Record<string, unknown>) =>
   call<{ ok: true }>(server, '/event', { method: 'POST', token, body: JSON.stringify(event) }, 10_000);

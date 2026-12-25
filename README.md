@@ -34,6 +34,8 @@ For Claude Code, the command adds hooks to Claude Code's settings. When Claude C
 
 For Codex, it adds hooks to `~/.codex/hooks.json`. Codex runs them only after you trust them: open Codex and type `/hooks`, or in the Codex app go to Settings, then Hooks. While you're at the computer, Codex asks you there as usual. Once nobody has touched the keyboard or mouse for 30 seconds (2 minutes if Codex is in front), Yoohoo asks your phone instead, and hands the question back to the computer as soon as you return. On Linux, permission requests and questions stay at the keyboard.
 
+You're also reminded 2 days and 1 day before a banked Codex rate limit reset expires. Every few hours, when you use Codex, Yoohoo asks Codex for your resets and sends only each one's id, status and expiry date. Your Codex sign-in stays with Codex.
+
 ## What is sent
 
 The tool's name, a short summary of the request (a command or a file name) and your answer. Never file contents. If anything goes wrong, the hook prints nothing, so the agent asks at the keyboard as if Yoohoo weren't there.

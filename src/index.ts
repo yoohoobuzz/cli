@@ -7,6 +7,7 @@ import { addCodexHooks, removeCodexHooks } from './codex.js';
 import { codexPermissionHook, codexQuestionHook, permissionHook, promptHook, sendLater, stopHook } from './hook.js';
 import { installProgram } from './hooks-file.js';
 import { claudeSettingsFile, codexHooksFile, type Agent } from './paths.js';
+import { checkResetsSoon, syncResets } from './resets.js';
 import { deleteToken, readConfig, readToken, saveToken, writeConfig } from './store.js';
 
 const usage = `Yoohoo connects Claude Code and Codex to your phone.
@@ -37,6 +38,7 @@ function explain(agent: Agent, settingsFile: string) {
     return;
   }
   console.log('When you step away, Codex asks your phone for permissions and questions. You also hear when it finishes.');
+  console.log('You’re reminded 2 days and 1 day before a banked rate limit reset expires.');
   console.log(`While you're at the computer, nothing changes: Codex asks you here as usual. Added hooks to ${settingsFile}.`);
   console.log('If your phone doesn’t answer in 3 minutes, Codex asks you here. Nothing is ever allowed on its own.');
   if (process.platform === 'linux') console.log('On Linux, Yoohoo can’t tell when you step away, so permissions and questions stay here. Finished tasks still reach your phone.');
@@ -55,6 +57,7 @@ async function connect(agent: Agent, args: string[]): Promise<number> {
     const settingsFile = addAgentHooks(agent, installProgram());
     console.log(`Updated Yoohoo on "${existing.machineName}".`);
     explain(agent, settingsFile);
+    if (agent === 'codex') checkResetsSoon(true);
     return 0;
   }
 
@@ -78,6 +81,7 @@ async function connect(agent: Agent, args: string[]): Promise<number> {
 
   console.log(`Connected as "${name}".`);
   explain(agent, settingsFile);
+  if (agent === 'codex') checkResetsSoon(true);
   if (store === 'file') console.log('Your token is kept in a file only you can read, since this computer has no keychain.');
   return 0;
 }
@@ -104,8 +108,13 @@ if (command === 'hook') {
     else if (target === 'stop-failure') await stopHook('failed');
     else if (target === 'codex-permission') await codexPermissionHook();
     else if (target === 'codex-question') await codexQuestionHook();
-    else if (target === 'codex-prompt') await promptHook('codex');
-    else if (target === 'codex-stop') await stopHook('finished', 'codex');
+    else if (target === 'codex-prompt') {
+      await promptHook('codex');
+      checkResetsSoon();
+    } else if (target === 'codex-stop') {
+      await stopHook('finished', 'codex');
+      checkResetsSoon();
+    } else if (target === 'sync-resets') await syncResets();
     else if (target === 'send-later' && rest[0]) await sendLater(rest[0]);
   } catch {
     // Quiet on purpose.
